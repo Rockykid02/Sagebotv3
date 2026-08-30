@@ -1,5 +1,5 @@
+import yts from 'yt-search';
 import axios from 'axios';
-import { downloadMediaMessage } from '@whiskeysockets/baileys';
 
 export const commands = [
   {
@@ -18,41 +18,67 @@ export const commands = [
         return;
       }
 
-      await sock.sendMessage(jid, {
-        text: `🔍 *Searching for "${query}"...*`
-      });
+      // React with loading
+      await sock.sendMessage(jid, { react: { text: '⌛', key: msg.key } });
 
       try {
-        // Use your YouTube API — replace with your own if needed
-        const response = await axios.get(`https://api.ryzendesu.vip/api/search/ytplay?query=${encodeURIComponent(query)}`);
-        const data = response.data;
+        // 🔍 Step 1: Search YouTube
+        const searchResult = await yts(`${query} official`);
+        const video = searchResult.videos[0];
 
-        if (!data.url) {
+        if (!video) {
+          await sock.sendMessage(jid, { react: { text: '❌', key: msg.key } });
           await sock.sendMessage(jid, {
-            text: '❌ *No video found.*\nPlease try a different name or link.'
+            text: `❌ *No video found for "${query}".*\nPlease try a different name.`
           });
           return;
         }
 
-        const title = data.title || 'Unknown Title';
-        const channel = data.channel || 'Unknown Channel';
-        const videoUrl = data.url;
+        const videoUrl = video.url;
+        const title = video.title;
+        const thumbnail = video.thumbnail;
 
-        // Download the video as a buffer
-        const videoBuffer = await axios.get(videoUrl, { responseType: 'arraybuffer' });
-
-        // Send as video
         await sock.sendMessage(jid, {
-          video: videoBuffer.data,
+          text: `🔍 *Found:* ${title}\n⏳ Fetching download link...`
+        });
+
+        // 📥 Step 2: Get download link from API
+        const encodedUrl = encodeURIComponent(videoUrl);
+        const apiUrl = `https://api.ootaizumi.web.id/downloader/youtube?url=${encodedUrl}&format=720`;
+        
+        const response = await axios.get(apiUrl, {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Accept": "application/json"
+          }
+        });
+
+        const data = response.data;
+
+        if (!data.status || !data.result || !data.result.download) {
+          throw new Error('API returned no valid video data.');
+        }
+
+        const videoTitle = data.result.title || title;
+        const downloadUrl = data.result.download;
+        const thumbnailUrl = data.result.thumbnail || thumbnail;
+
+        // ✅ React with success
+        await sock.sendMessage(jid, { react: { text: '✅', key: msg.key } });
+
+        // 🎬 Step 3: Send the video
+        await sock.sendMessage(jid, {
+          video: { url: downloadUrl },
           mimetype: 'video/mp4',
-          fileName: `${title}.mp4`,
-          caption: `🎬 *${title}*\n👤 *Channel:* ${channel}\n\n_✨ Downloaded by Sage-Bot v3_`
+          fileName: `${videoTitle}.mp4`,
+          caption: `🎬 *${videoTitle}*\n\n_✨ Downloaded by Sage-Bot v3_`
         });
 
       } catch (error) {
         console.error('Video error:', error);
+        await sock.sendMessage(jid, { react: { text: '❌', key: msg.key } });
         await sock.sendMessage(jid, {
-          text: '❌ *Error fetching video.*\nPlease try again later.'
+          text: `❌ *Error downloading video.*\n\n${error.message}\n\nPlease try again later.`
         });
       }
     }
