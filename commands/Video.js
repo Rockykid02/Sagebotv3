@@ -1,11 +1,42 @@
 import yts from 'yt-search';
 import axios from 'axios';
 
+// API functions
+async function getEliteProTechVideoByUrl(url) {
+  const response = await axios.get(`https://eliteprotech.com/api/youtube?url=${encodeURIComponent(url)}`);
+  if (!response.data || !response.data.download) throw new Error('EliteProTech API failed');
+  return {
+    title: response.data.title || 'Video',
+    download: response.data.download,
+    thumbnail: response.data.thumbnail
+  };
+}
+
+async function getYupraVideoByUrl(url) {
+  const response = await axios.get(`https://api.yupra.me/downloader/yt?url=${encodeURIComponent(url)}`);
+  if (!response.data || !response.data.result) throw new Error('Yupra API failed');
+  return {
+    title: response.data.result.title || 'Video',
+    download: response.data.result.download,
+    thumbnail: response.data.result.thumbnail
+  };
+}
+
+async function getOkatsuVideoByUrl(url) {
+  const response = await axios.get(`https://okatsu-rolezapiiz.vercel.app/api/yt/download?url=${encodeURIComponent(url)}&quality=720`);
+  if (!response.data || !response.data.url) throw new Error('Okatsu API failed');
+  return {
+    title: response.data.title || 'Video',
+    download: response.data.url,
+    thumbnail: response.data.thumbnail
+  };
+}
+
 export const commands = [
   {
     name: 'video',
-    aliases: ['ytv', 'ytvideo', 'vd'],
-    description: 'Download YouTube videos directly.',
+    aliases: ['ytv', 'ytmp4', 'ytvid', 'vd'],
+    description: 'Download videos from YouTube.',
     category: 'Downloader',
     execute: async ({ sock, from, text, msg }) => {
       const jid = from;
@@ -13,72 +44,102 @@ export const commands = [
 
       if (!query) {
         await sock.sendMessage(jid, {
-          text: '🎬 *Please provide a YouTube video name or link.*\n\nExample: `.video Wishing Well Juice WRLD`'
+          text: '🎬 *What video do you want to download?*\n\nExample: `.video Wishing Well Juice WRLD`'
         });
         return;
       }
 
-      // React with loading
       await sock.sendMessage(jid, { react: { text: '⌛', key: msg.key } });
 
       try {
-        // 🔍 Step 1: Search YouTube
-        const searchResult = await yts(`${query} official`);
-        const video = searchResult.videos[0];
+        let videoUrl = '';
+        let videoTitle = '';
+        let videoThumbnail = '';
 
-        if (!video) {
+        // Check if it's a YouTube link or search query
+        if (query.startsWith('http://') || query.startsWith('https://')) {
+          videoUrl = query;
+        } else {
+          // Search YouTube
+          const searchResult = await yts(query);
+          if (!searchResult.videos || searchResult.videos.length === 0) {
+            await sock.sendMessage(jid, { react: { text: '❌', key: msg.key } });
+            await sock.sendMessage(jid, {
+              text: '❌ *No videos found!*'
+            });
+            return;
+          }
+          const video = searchResult.videos[0];
+          videoUrl = video.url;
+          videoTitle = video.title;
+          videoThumbnail = video.thumbnail;
+        }
+
+        // Validate YouTube URL
+        const ytId = (videoUrl.match(/(?:youtu\.be\/|v=)([a-zA-Z0-9_-]{11})/) || [])[1];
+        if (!ytId) {
           await sock.sendMessage(jid, { react: { text: '❌', key: msg.key } });
           await sock.sendMessage(jid, {
-            text: `❌ *No video found for "${query}".*\nPlease try a different name.`
+            text: '❌ *Invalid YouTube link!*'
           });
           return;
         }
 
-        const videoUrl = video.url;
-        const title = video.title;
-        const thumbnail = video.thumbnail;
-
-        await sock.sendMessage(jid, {
-          text: `🔍 *Found:* ${title}\n⏳ Fetching download link...`
-        });
-
-        // 📥 Step 2: Get download link from API
-        const encodedUrl = encodeURIComponent(videoUrl);
-        const apiUrl = `https://api.ootaizumi.web.id/downloader/youtube?url=${encodedUrl}&format=720`;
-        
-        const response = await axios.get(apiUrl, {
-          headers: {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            "Accept": "application/json"
-          }
-        });
-
-        const data = response.data;
-
-        if (!data.status || !data.result || !data.result.download) {
-          throw new Error('API returned no valid video data.');
+        // Send thumbnail preview
+        try {
+          const thumb = videoThumbnail || `https://i.ytimg.com/vi/${ytId}/sddefault.jpg`;
+          const captionTitle = videoTitle || query;
+          await sock.sendMessage(jid, {
+            image: { url: thumb },
+            caption: `🎬 *${captionTitle}*\n⏳ Downloading...`
+          });
+        } catch (e) {
+          console.log('Thumbnail error:', e.message);
         }
 
-        const videoTitle = data.result.title || title;
-        const downloadUrl = data.result.download;
-        const thumbnailUrl = data.result.thumbnail || thumbnail;
+        // Try multiple APIs
+        let videoData = null;
+        const apis = [
+          { name: 'EliteProTech', fn: getEliteProTechVideoByUrl },
+          { name: 'Yupra', fn: getYupraVideoByUrl },
+          { name: 'Okatsu', fn: getOkatsuVideoByUrl }
+        ];
 
-        // ✅ React with success
+        for (const api of apis) {
+          try {
+            videoData = await api.fn(videoUrl);
+            if (videoData && videoData.download) {
+              console.log(`✅ Video download via ${api.name}`);
+              break;
+            }
+          } catch (e) {
+            console.log(`❌ ${api.name} API failed:`, e.message);
+          }
+        }
+
+        if (!videoData || !videoData.download) {
+          await sock.sendMessage(jid, { react: { text: '❌', key: msg.key } });
+          await sock.sendMessage(jid, {
+            text: '❌ *All download APIs are currently down.*\nPlease try again later.'
+          });
+          return;
+        }
+
         await sock.sendMessage(jid, { react: { text: '✅', key: msg.key } });
 
-        // 🎬 Step 3: Send the video
+        // Send the video
         await sock.sendMessage(jid, {
-          video: { url: downloadUrl },
+          video: { url: videoData.download },
           mimetype: 'video/mp4',
-          fileName: `${videoTitle}.mp4`,
-          caption: `🎬 *${videoTitle}*\n\n_✨ Downloaded by Sage-Bot v3_`
+          fileName: `${(videoData.title || 'video').replace(/[^\w\s-]/g, '')}.mp4`,
+          caption: `🎬 *${videoData.title || videoTitle || 'Video'}*\n\n_✨ Downloaded by Sage-Bot v3_`
         });
 
       } catch (error) {
         console.error('Video error:', error);
         await sock.sendMessage(jid, { react: { text: '❌', key: msg.key } });
         await sock.sendMessage(jid, {
-          text: `❌ *Error downloading video.*\n\n${error.message}\n\nPlease try again later.`
+          text: `❌ *Download failed:*\n${error.message || 'Unknown error'}`
         });
       }
     }
