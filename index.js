@@ -56,6 +56,29 @@ const presenceTimers = new Map()
 const phoneToLidMap = new Map()
 const lidToPhoneMap = new Map()
 
+// 🔥 SEEN USERS — For welcome message (persistent)
+const SEEN_FILE = path.join(__dirname, 'seen_users.json');
+
+if (!global.seenUsers) {
+  if (fs.existsSync(SEEN_FILE)) {
+    try {
+      global.seenUsers = new Set(JSON.parse(fs.readFileSync(SEEN_FILE)));
+    } catch {
+      global.seenUsers = new Set();
+    }
+  } else {
+    global.seenUsers = new Set();
+  }
+}
+
+function saveSeenUsers() {
+  try {
+    fs.writeFileSync(SEEN_FILE, JSON.stringify([...global.seenUsers]));
+  } catch (e) {
+    console.error('Failed to save seen users:', e.message);
+  }
+}
+
 function getPhoneFromJid(jid) {
   if (!jid) return null
   if (jid.includes('@s.whatsapp.net')) {
@@ -139,21 +162,16 @@ function formatPhoneNumber(phone) {
 function isDevUser(jid) {
   if (!jid) return false
   
-  // Your hardcoded number
   const YOUR_NUMBER = '263780597802'
-  
-  // Get the phone number from the JID
   const phone = getPhoneFromJid(jid)
   
   console.log(`🔍 Owner check: JID=${jid}, extracted phone=${phone}`)
   
-  // Check if the extracted phone matches
   if (phone === YOUR_NUMBER) {
     console.log(`✅ Owner matched via phone: ${phone}`)
     return true
   }
   
-  // Also check if the raw JID contains the number (for weird formats)
   if (jid.includes(YOUR_NUMBER)) {
     console.log(`✅ Owner matched via raw JID: ${jid}`)
     return true
@@ -479,6 +497,55 @@ async function start() {
         }
         
         if (!msg.message) continue
+        
+        // 🔥 NEW USER WELCOME STARTS HERE
+        if (!global.seenUsers) global.seenUsers = new Set();
+
+        const senderJid = getRealSenderJid(msg);
+        const isFromMe = msg.key?.fromMe;
+
+        if (!isFromMe && !global.seenUsers.has(senderJid)) {
+          global.seenUsers.add(senderJid);
+          saveSeenUsers();
+
+          const welcomeMessage = `👽 *Yo! You just unlocked Sage-Bot v3.*
+
+Built by *Sage Dickson*.
+Powered by *Digital Dynamo Lab*.
+Made in space by aliens. Brought to Earth by a guy who refused to quit. 💀
+
+Forged in the dark. Ready when you are. 🌙
+
+📌 *How I work:*
+All my commands start with a *full stop (.)*
+Example: *.ping* — try it right now.
+
+📌 *What I can do:*
+• Download music & videos 🎵
+• Create stickers 🖼️
+• Search Google 🔍
+• Manage groups 👥
+• AI chat 🧠
+• And way more…
+
+📍 *Start here:*
+› *.menu* — see everything I got
+› *.about* — know the story
+› *.ping* — test my speed
+
+⚡ 100% free. Always.
+
+---
+
+⚠️ *Always remember to use the full stop (.) before any request.*
+
+🆘 If you don't understand, message the bot owner on *+263780597802* so they can teach you how to request music and get it instantly.
+
+💡 But if you're smart — type *.about*, read the quick notes, and you're good to go. 🚀🔥`;
+
+          await sock.sendMessage(from, { text: welcomeMessage });
+        }
+        // 🔥 NEW USER WELCOME ENDS HERE
         
         if (CONFIG.ANTIDELETE === true && msg.message?.protocolMessage) {
           const protocolType = msg.message.protocolMessage.type
